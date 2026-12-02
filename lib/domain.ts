@@ -1,9 +1,10 @@
-export const LEGAL_VERSION = 'AND-2026-12-02.1';
+export const LEGAL_VERSION = 'AND-2026-12-02.2';
 export const CHANNELS = ['familias','web','redes','impreso'] as const;
 export type Channel = typeof CHANNELS[number];
 export const CHANNEL_LABELS: Record<Channel,string> = {familias:'Comunicación privada a familias',web:'Web pública de la asociación',redes:'Redes sociales de la asociación',impreso:'Material impreso de la asociación'};
-export type Config = {name:string;nif:string;address:string;email:string;phone:string;dpd?:string;retention:string;providers:string;transfers:string;activityBasis:string;imagePurpose:string;imagePeriod:string;imageUntil:string;channels:Record<Channel,string>;reviewed:boolean};
-export const EMPTY_CONFIG:Config = {name:'',nif:'',address:'',email:'',phone:'',retention:'',providers:'',transfers:'',activityBasis:'Gestión de la inscripción y organización de la actividad (art. 6.1.b RGPD, cuando corresponda a la relación asociativa).',imagePurpose:'Informar sobre las actividades y la vida de la asociación.',imagePeriod:'',imageUntil:'',channels:{familias:'',web:'',redes:'',impreso:''},reviewed:false};
+export type Config = {name:string;nif:string;address:string;email:string;phone:string;privacyContact?:string;dpd?:string;retention:string;providers:string;transfers:string;activityBasis:string;imagePurpose:string;imagePeriod:string;imageUntil:string;channels:Record<Channel,string>;reviewed:boolean};
+export const EMPTY_CONFIG:Config = {name:'',nif:'',address:'',email:'',phone:'',privacyContact:'',retention:'',providers:'',transfers:'',activityBasis:'Gestión de la inscripción y organización de la actividad (art. 6.1.b RGPD, cuando corresponda a la relación asociativa).',imagePurpose:'Informar sobre las actividades y la vida de la asociación.',imagePeriod:'',imageUntil:'',channels:{familias:'',web:'',redes:'',impreso:''},reviewed:false};
+export function privacyContact(c:Pick<Config,'privacyContact'|'email'>):string {return c.privacyContact?.trim()||c.email;}
 export type Participant = {id:string;name:string;birthDate:string;section:string;email:string;guardian1:string;email1:string;guardian2:string;email2:string};
 export type Activity = {id:string;title:string;start:string;end:string;place:string;transport:string;overnight:boolean;description:string;risks:string;contact:string;cost:string;deadline:string;regionalCheck:boolean;createdAt:string;sharedEnabled?:boolean;sharedNonce?:string;sharedLink?:string};
 export type Signature = {id:string;slot:number;name:string;relationship:string;authority:boolean;participation:boolean;images:Record<Channel,boolean>;accepted:boolean;drawing:string;at:string;hash:string;revokedAt?:string};

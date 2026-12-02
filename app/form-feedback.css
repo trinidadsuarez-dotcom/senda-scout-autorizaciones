@@ -1,0 +1,14 @@
+.submission-fields{border:0;padding:0;margin:0;min-width:0;width:100%}
+.form-feedback{scroll-margin:28px;outline-offset:4px;text-align:left}
+.form-feedback strong{display:block;font-size:1rem}
+.form-feedback ul{margin:12px 0 0;padding-left:23px}
+.form-feedback li{padding:5px 0}
+.form-feedback p{margin:9px 0 0!important}
+.feedback-field-link{display:inline;padding:0;background:transparent;color:inherit;text-align:left;font-size:1rem;line-height:1.55;text-decoration:underline;text-underline-offset:3px;white-space:normal}
+.feedback-field-link:hover{color:#74352a}
+.submission-progress{font-size:.9rem!important;color:var(--green);margin:14px 0!important}
+.submission-progress:empty{display:none}
+.submission-fields [aria-invalid=true]{border-color:#b65a48;outline-color:#b65a48}
+.submission-fields :disabled{cursor:wait}
+.submission-fields .button:disabled{opacity:.72}
+@media print{.form-feedback,.submission-progress{display:none!important}}

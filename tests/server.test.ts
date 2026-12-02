@@ -128,3 +128,19 @@ test('enlace individual no revela notas internas ni identidad, contacto o trazo 
 test('vigencia de imágenes validada al guardar, emitir y revisar',async()=>{const {env,sqlite}=fixture();assert.equal((await api(env,'saveConfig',{config:{...config,imageUntil:'2027-02-30'}})).status,400);assert.equal((await api(env,'saveConfig',{config:{...config,imageUntil:after(-1).slice(0,10)}})).status,400);await api(env,'saveConfig',{config});await api(env,'importParticipants',{participants:[child]});const a=(await api(env,'createActivity',{activity:activity()})).data.activity,r=(await api(env,'issueRequests',{activityId:a.id,participantIds:[child.id]})).data.requests[0];for(let slot=0;slot<2;slot++)await api(env,'sign',{token:r.links[slot].split('/').pop(),signature:sig(slot===0?child.guardian1:child.guardian2)},false);
   const overlong=await api(env,'reviewImages',{requestId:r.id,basis:'maturity',reviewer:'Revisor de prueba',reference:'Referencia de prueba al consentimiento propio del menor con madurez.',channels:{familias:true,web:false,redes:false,impreso:false},validUntil:after(100).slice(0,10)});assert.equal(overlong.status,400);assert.match(overlong.data.error,/no puede superar/);
   sqlite.prepare("UPDATE settings SET data=json_set(data,'$.imageUntil',?) WHERE id='config'").run(after(-1).slice(0,10));assert.equal((await api(env,'issueRequests',{activityId:a.id,participantIds:[child.id]})).status,400);sqlite.close();});
+
+test('el contacto postal nuevo no altera datos ni textos de solicitudes anteriores',async()=>{
+ const {env,sqlite}=fixture();
+ const postal='Secretaría General de Scouts de Andalucía, C/ Alfonso de Castro n.º 39, bajo local derecho, 11003 Cádiz';
+ await api(env,'saveConfig',{config});await api(env,'importParticipants',{participants:[adult]});
+ const firstActivity=(await api(env,'createActivity',{activity:activity()})).data.activity;
+ const old=(await api(env,'issueRequests',{activityId:firstActivity.id,participantIds:[adult.id]})).data.requests[0];
+ const previousText=old.legalText,oldToken=old.links[0].split('/').pop();
+ const updated=await api(env,'saveConfig',{config:{...config,privacyContact:postal}});assert.equal(updated.status,200);assert.equal(updated.data.config.privacyContact,postal);
+ const retained=(await api(env,'requestGet',{token:oldToken},false)).data.request;
+ assert.equal(retained.legalText,previousText);assert.equal(retained.config.privacyContact||'','');assert.equal(retained.config.address,config.address);
+ const nextActivity=(await api(env,'createActivity',{activity:activity()})).data.activity;
+ const next=(await api(env,'issueRequests',{activityId:nextActivity.id,participantIds:[adult.id]})).data.requests[0];
+ assert.equal(next.config.privacyContact,postal);assert.ok(next.legalText.includes('Contacto para ejercer derechos y retirar el consentimiento: '+postal));assert.equal(next.config.address,config.address);
+ sqlite.close();
+});
