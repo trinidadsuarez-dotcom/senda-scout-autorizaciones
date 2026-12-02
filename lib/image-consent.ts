@@ -10,7 +10,7 @@ export function imageChoices(config:ConsentConfig):ImageChoice[]{
  const enabled=CHANNELS.filter(c=>config.channels[c]);
  if(config.imageConsentMode!=='online')return enabled.map(c=>({id:c,label:CHANNEL_LABELS[c],channels:[c]}));
  const online=ONLINE_CHANNELS.filter(c=>config.channels[c]);
- return [...(online.length?[{id:'online',label:'Uso online de fotografías y vídeos',channels:online}]:[]),
+ return [...(online.length?[{id:'online',label:'Autorización de uso de imágenes',channels:online}]:[]),
   ...(enabled.includes('impreso')?[{id:'impreso',label:CHANNEL_LABELS.impreso,channels:['impreso' as Channel]}]:[])];
 }
 
