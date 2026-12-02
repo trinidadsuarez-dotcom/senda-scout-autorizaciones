@@ -1,3 +1,4 @@
+import {hasConsistentOnlineChoice} from './image-consent';
 import { CHANNELS, EMPTY_CONFIG, LEGAL_VERSION, ageAt, configReady, type Activity, type Config, type Participant, type RequestRecord, type Signature } from './domain';
 import { buildLegalText } from './legal';
 
@@ -111,7 +112,7 @@ try{
     const {activity,config}=await openSharedActivity(db,secret,body.token);return response({ok:true,activity,config});
   }
   if(action==='activityJoin'){
-    const {activity,config,nonce}=await openSharedActivity(db,secret,body.token);
+    const {activity,config:baseConfig,nonce}=await openSharedActivity(db,secret,body.token);const config:Config={...baseConfig,imageConsentMode:'online'};
     const submissionId=string(body.submissionId,'Intento de formulario',36);if(!UUID_V4.test(submissionId))bad('Inicia de nuevo el formulario desde el enlace de la actividad.');
     const input=object(body.participant,'Datos del participante'),birthDate=validBirthDate(input.birthDate),minor=ageAt(birthDate,madridToday())<18;
     const submitted=validateParticipant({id:'formulario',name:input.name,birthDate,section:input.section??'',email:minor?'':input.email??'',guardian1:minor?input.guardian1??'':'',email1:minor?input.email1??'':'',guardian2:'',email2:''});
@@ -149,7 +150,7 @@ try{
   }
   if(action==='issueRequests'){
     const activityId=id(body.activityId);if(!Array.isArray(body.participantIds)||!body.participantIds.length||body.participantIds.length>500)bad('Selecciona entre 1 y 500 participantes.');const ids=Array.from(new Set(body.participantIds.map(p=>id(p))));
-    const config=await configOf(db);if(!configReady(config))bad('Completa y revisa los datos de la asociación y la información de privacidad antes de emitir autorizaciones.');
+    const config:Config={...await configOf(db),imageConsentMode:'online'};if(!configReady(config))bad('Completa y revisa los datos de la asociación y la información de privacidad antes de emitir autorizaciones.');
     if(CHANNELS.some(ch=>config.channels[ch])&&(!config.imageUntil||config.imageUntil<madridToday()))bad('El plazo del uso de imágenes ha terminado. Revisa la configuración antes de emitir nuevas autorizaciones.');
     const event=await db.prepare('SELECT data FROM activities WHERE id = ?').bind(activityId).first<DataRow>();if(!event)throw new ApiError(404,'Actividad no encontrada.');const activity=publicActivity(JSON.parse(event.data) as Activity);if(new Date(activity.deadline).getTime()<=Date.now())bad('El plazo de firma de esta actividad ya terminó.');
     const people=await db.batch(ids.map(personId=>db.prepare('SELECT data FROM participants WHERE id = ?').bind(personId))),existing=await db.prepare('SELECT participant_id FROM requests WHERE activity_id = ?').bind(activityId).all<{participant_id:string}>(),existingIds=new Set(existing.results.map(x=>x.participant_id)),newCount=ids.filter(x=>!existingIds.has(x)).length,total=await db.prepare('SELECT COUNT(*) AS count FROM requests').first<{count:number}>();if((total?.count??0)+newCount>MAX_REQUESTS)bad('El archivo admite 1000 autorizaciones. Exporta y elimina expedientes cuyo plazo de conservación haya terminado antes de emitir más.');
@@ -164,6 +165,7 @@ try{
     if(r.minor&&ageAt(r.participant.birthDate,madridToday())>=18)bad('El participante ya es mayor de edad. La asociación debe emitir una autorización para su firma personal.');
     const s=object(body.signature,'Firma'),name=string(s.name,'Nombre del firmante',180),expected=r.minor?(slot===0?r.participant.guardian1:r.participant.guardian2):r.participant.name;if(normalizeName(name)!==normalizeName(expected))bad('El nombre del firmante debe coincidir con la persona destinataria del enlace. Si hay un error, contacta con la asociación.');
     const relationship=string(s.relationship,'Relación con el participante',180),authority=bool(s.authority,'Facultad para autorizar');if(r.minor&&!authority)bad('Confirma que tienes facultad suficiente para autorizar y que no existe un conflicto conocido. Si hay dudas, contacta con la asociación.');const participation=bool(s.participation,'Participación'),accepted=bool(s.accepted,'Lectura y firma');if(!accepted)bad('Confirma que has leído el documento y deseas firmarlo.');const imagesInput=object(s.images,'Permisos de imágenes'),images={familias:false,web:false,redes:false,impreso:false};for(const ch of CHANNELS){images[ch]=bool(imagesInput[ch],`Imágenes: ${ch}`);if(images[ch]&&!r.config.channels[ch])bad(`El canal ${ch} no está habilitado para esta autorización.`);}
+    if(!hasConsistentOnlineChoice(r.config,images))bad('Elige una sola decisión para el uso online de imágenes en los destinos indicados.');
     const drawing=string(s.drawing??'','Trazo de firma',120000,false);if(drawing&&!/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(drawing))bad('El trazo debe ser una imagen PNG válida.');
     const signature:Signature={id:crypto.randomUUID(),slot,name,relationship,authority,participation,images,accepted,drawing,at:new Date().toISOString(),hash:''},evidence={algorithm:'Senda-SHA256-v1',requestId:r.id,legalVersion:r.legalVersion,legalText:r.legalText,participant:r.participant,activity:r.activity,config:r.config,minor:r.minor,slots:r.slots,signature:{...signature,hash:undefined}};signature.hash=await sha256(canonical(evidence));
     try{await db.prepare('INSERT INTO signatures (id,request_id,slot,data) VALUES (?,?,?,?)').bind(signature.id,r.id,slot,JSON.stringify(signature)).run();}catch(e){const already=await db.prepare('SELECT id FROM signatures WHERE request_id = ? AND slot = ?').bind(r.id,slot).first();if(already)throw new ApiError(409,'La firma ya se ha registrado. Actualiza el formulario para ver el justificante.');throw e;}

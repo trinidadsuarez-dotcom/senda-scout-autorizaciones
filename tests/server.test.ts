@@ -22,11 +22,42 @@ const config:Config={...EMPTY_CONFIG,name:'Asociación de prueba',nif:'G00000000
 const child:Participant={id:'menor-1',name:'Menor Ejemplo',birthDate:'2015-03-10',section:'Manada',email:'',guardian1:'Representante Uno',email1:'uno@example.org',guardian2:'Representante Dos',email2:'dos@example.org'};
 const adult:Participant={id:'adulto-1',name:'Persona Adulta',birthDate:'1990-02-20',section:'Equipo',email:'adulto@example.org',guardian1:'',email1:'',guardian2:'',email2:''};
 const activity=()=>({title:'Salida de prueba',start:after(12),end:after(13),place:'Lugar de prueba',transport:'Transporte informado',overnight:false,description:'Programa de prueba',risks:'Riesgos y medidas de prueba',contact:'Responsable de prueba 000000000',cost:'Sin coste',deadline:after(10),regionalCheck:true});
-function sig(name:string,participation=true,images={familias:true,web:false,redes:false,impreso:false}){return {name,relationship:'Representante legal',authority:true,participation,images,accepted:true,drawing:''};}
+function sig(name:string,participation=true,images={familias:true,web:true,redes:false,impreso:false}){return {name,relationship:'Representante legal',authority:true,participation,images,accepted:true,drawing:''};}
 
 const sharedChild={name:'Menor Compartido',birthDate:'2015-03-10',section:'Manada',guardian1:'Tutor Declarado',email1:'tutor@example.org'};
 async function sharedFixture(){const result=fixture();await api(result.env,'saveConfig',{config});const created=await api(result.env,'createActivity',{activity:activity()});const enabled=await api(result.env,'setActivitySharing',{activityId:created.data.activity.id,enabled:true});assert.equal(enabled.status,200);return {...result,activityId:created.data.activity.id,token:enabled.data.link.split('/').pop()};}
 const join=(env:any,token:string,participant:any=sharedChild,submissionId=crypto.randomUUID())=>api(env,'activityJoin',{token,participant,submissionId},false);
+
+test('El uso online se congela con los tres destinos, rechaza decisiones mixtas y permite denegar',async()=>{
+ const {env,sqlite,token}=await sharedFixture();
+ await api(env,'saveConfig',{config:{...config,channels:{...config.channels,redes:'https://instagram.com/example'}}});
+ const started=await join(env,token),privateToken=started.data.link.split('/').pop();
+ const record=(await api(env,'requestGet',{token:privateToken},false)).data.request;
+ assert.equal(record.config.imageConsentMode,'online');assert.match(record.legalText,/Una única elección/);assert.match(record.legalText,/https:\/\/instagram.com\/example/);
+ const mixed=await api(env,'sign',{token:privateToken,signature:sig(sharedChild.guardian1,true,{familias:true,web:false,redes:false,impreso:false})},false);
+ assert.equal(mixed.status,400);assert.match(mixed.data.error,/una sola decisión/);
+ assert.equal((await api(env,'requestGet',{token:privateToken},false)).data.request.signatures.length,0);
+ const denied=await api(env,'sign',{token:privateToken,signature:sig(sharedChild.guardian1,true,{familias:false,web:false,redes:false,impreso:false})},false);
+ assert.equal(denied.status,200);assert.equal(requestStatus(denied.data.request),'Autorizada');assert.equal(imageStatus(denied.data.request),'No autorizado');
+ const second=await join(env,token,{...sharedChild,name:'Otro Menor Online',section:'Castores'}),secondToken=second.data.link.split('/').pop();
+ const signed=await api(env,'sign',{token:secondToken,signature:sig(sharedChild.guardian1,true,{familias:true,web:true,redes:true,impreso:false})},false);
+ assert.equal(signed.status,200);assert.equal(signed.data.request.participant.section,'Castores');assert.equal(imageStatus(signed.data.request),'Revisión de menor');
+ sqlite.close();
+});
+
+test('Un expediente anterior mantiene su texto, consentimiento mixto y huella tras la actualización',async()=>{
+ const {env,sqlite,token}=await sharedFixture();const started=await join(env,token),privateToken=started.data.link.split('/').pop();
+ const r=(await api(env,'requestGet',{token:privateToken},false)).data.request;
+ // Simulate the frozen record produced before online grouping, before signing.
+ sqlite.prepare("UPDATE requests SET data=json_remove(json_set(data,'$.legalVersion','AND-2026-12-02.2','$.legalText','Documento anterior: decisiones independientes'), '$.config.imageConsentMode') WHERE id=?").run(r.id);
+ const signed=await api(env,'sign',{token:privateToken,signature:sig(sharedChild.guardian1,true,{familias:true,web:false,redes:false,impreso:false})},false);
+ assert.equal(signed.status,200);const original=signed.data.request;
+ await api(env,'saveConfig',{config:{...config,name:'Nombre modificado'}});
+ const current=(await api(env,'requestGet',{token:privateToken},false)).data.request;
+ assert.equal(current.config.imageConsentMode,undefined);assert.equal(current.legalText,original.legalText);assert.deepEqual(current.signatures,original.signatures);
+ assert.equal(current.signatures[0].images.familias,true);assert.equal(current.signatures[0].images.web,false);
+ sqlite.close();
+});
 
 test('enlace común solo expone actividad y privacidad, con activación administrativa',async()=>{
  const {env,sqlite}=fixture();const a=(await api(env,'createActivity',{activity:activity()})).data.activity;

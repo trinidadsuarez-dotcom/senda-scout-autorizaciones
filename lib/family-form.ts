@@ -1,14 +1,15 @@
+import {imageChoices} from './image-consent';
 import type {Channel,RequestRecord} from './domain';
 
 export type FormProblem={field:string;message:string};
 const normalName=(value:string)=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const validEmail=(value:string)=>value.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 
-export function validateSignatureForm(input:{name:string;expected:string;minor:boolean;relationship:string;authority:boolean;participation:boolean|null;images:Record<Channel,boolean|null>;channels:Record<Channel,string>;channelLabels:Record<Channel,string>;accepted:boolean;expired:boolean}):FormProblem[]{
+export function validateSignatureForm(input:{name:string;expected:string;minor:boolean;relationship:string;authority:boolean;participation:boolean|null;images:Record<Channel,boolean|null>;channels:Record<Channel,string>;imageConsentMode?:'online';channelLabels:Record<Channel,string>;accepted:boolean;expired:boolean}):FormProblem[]{
  const errors:FormProblem[]=[];
  if(input.expired)errors.push({field:'',message:'El plazo de firma ha terminado. Contacta con la asociación para continuar.'});
  if(input.participation===null)errors.push({field:'participation',message:'Selecciona «Sí, autorizo» o «No autorizo» para la participación en la actividad.'});
- for(const channel of Object.keys(input.channels) as Channel[])if(input.channels[channel]&&input.images[channel]===null)errors.push({field:`image-${channel}`,message:`Elige sí o no para las imágenes: ${input.channelLabels[channel]}. Puedes no autorizarlas.`});
+ for(const choice of imageChoices(input))if(choice.channels.some(channel=>input.images[channel]===null))errors.push({field:`image-${choice.id}`,message:`Elige sí o no para las imágenes: ${choice.label}. Puedes no autorizarlas.`});
  if(!input.name.trim())errors.push({field:'signature-name',message:'Escribe tu nombre y apellidos para firmar.'});
  else if(input.name.trim().length>180)errors.push({field:'signature-name',message:'El nombre del firmante no puede superar 180 caracteres.'});
  else if(normalName(input.name)!==normalName(input.expected))errors.push({field:'signature-name',message:`El nombre debe corresponder al destinatario de este enlace: ${input.expected}. Si los datos no son correctos, contacta con la asociación.`});
@@ -18,9 +19,10 @@ export function validateSignatureForm(input:{name:string;expected:string;minor:b
  return errors;
 }
 
-export function validateJoinForm(input:{name:string;birthDate:string;today:string;minor:boolean;guardian1:string;email1:string;email:string}):FormProblem[]{
+export function validateJoinForm(input:{section?:string;name:string;birthDate:string;today:string;minor:boolean;guardian1:string;email1:string;email:string}):FormProblem[]{
  const errors:FormProblem[]=[];
  if(!input.name.trim())errors.push({field:'join-name',message:'Escribe el nombre y apellidos de la persona que participa.'});
+ if(input.section!==undefined&&!input.section.trim())errors.push({field:'join-section',message:'Selecciona la sección de la persona participante.'});
  const birth=input.birthDate;
  const realBirth=/^\d{4}-\d{2}-\d{2}$/.test(birth)&&Number.isFinite(Date.parse(`${birth}T12:00:00Z`))&&new Date(`${birth}T12:00:00Z`).toISOString().slice(0,10)===birth&&birth>='1900-01-01'&&birth<=input.today;
  if(!realBirth)errors.push({field:'join-birth',message:'Comprueba la fecha de nacimiento. Debe ser una fecha real, entre 1900 y hoy. Por ejemplo: 5/6/2014.'});
