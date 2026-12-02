@@ -1,5 +1,15 @@
 # Verificación — 1 diciembre 2026
 
+## Actualización — 2 diciembre 2026
+
+- 21 pruebas de CSV y dominio pasan: formatos flexibles, meses españoles, años abreviados con pivote explícito, seriales Excel, horas, fechas imposibles/futuras, calendario de Madrid y recorrido de plantilla exportada/importada.
+- 17 pruebas del servidor pasan: las 8 anteriores y 9 del enlace común, incluidos ausencia de censo público, configuración/plazo/activación, una firma por menor, adultos, censo opcional, reintentos, concurrencia, coincidencias ambiguas y conservación de enlaces privados tras cerrar el común.
+- TypeScript sin errores tras integrar formulario público y controles administrativos.
+- Recorrido HTTP contra Worker y D1 locales: importar CSV con fecha 5/6/2014; crear actividad; compartir; registrar familia sin CSV; repetir sin duplicar; firmar con un tutor; comprobar administración; cerrar enlace común manteniendo acceso al justificante; reactivar con nuevo enlace. Datos exclusivamente ficticios en base local.
+- Vista de Inscritos observada con la ayuda de fechas flexible. La verificación visual final del nuevo formulario y la descarga de plantilla quedaron incompletas por fallos de la sesión de navegador; la importación/exportación sí está cubierta por pruebas automatizadas y el flujo de firma por el recorrido HTTP local.
+
+## Verificación inicial
+
 - 9 pruebas de CSV y dominio pasan: CSV con BOM/comillas/saltos/separadores, fechas imposibles, duplicados, columnas no admitidas, límites, fórmulas exportadas, firma parcial/total, permisos por canal, oposición y caducidad.
 - 8 pruebas del servidor con SQLite real pasan: autorización y origen, importación atómica, HMAC por destinatario, representación, fechas Europe/Madrid, firma inmutable/concurrente, negativa, texto congelado, huella reproducible, retirada idempotente, revisión documentada, restricciones, ocultación de notas internas y límites.
 - Prueba HTTP real contra D1 local: configuración, importación, emisión de enlaces, firma, negativa, acceso denegado sin clave y enlace alterado.

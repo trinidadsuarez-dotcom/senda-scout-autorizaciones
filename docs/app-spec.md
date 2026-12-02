@@ -1,7 +1,7 @@
 # Senda — autorizaciones scouts
 
 ## Objetivo y alcance
-Aplicación web adaptable a móvil y ordenador, publicada con acceso público sin ChatGPT. Administración mediante clave privada y familias mediante enlaces individuales secretos. Andalucía, España, confirmada por el usuario. Nombre legal, NIF, domicilio, contacto, conservación y condiciones reales del tratamiento deben completarse antes de emitir solicitudes. Sin datos reales precargados.
+Aplicación web adaptable a móvil y ordenador, publicada con acceso público sin ChatGPT. Administración mediante clave privada. Las familias pueden entrar por un enlace común de actividad para introducir sus datos y acceder a su autorización privada, o utilizar los enlaces individuales previamente emitidos. Andalucía, España, confirmada por el usuario. Nombre legal, NIF, domicilio, contacto, conservación y condiciones reales del tratamiento deben completarse antes de emitir solicitudes. Sin datos reales precargados en el código.
 
 ## Requisitos observables
 - Administración protegida en servidor; nunca devolver censos ni firmas en rutas públicas.
@@ -13,7 +13,7 @@ Aplicación web adaptable a móvil y ordenador, publicada con acceso público si
 - Firma electrónica simple con nombre, declaración, trazo opcional, instante servidor, texto íntegro congelado y huella SHA-256. No afirmar firma avanzada/cualificada ni identidad verificada.
 - Listar pendientes, parciales, autorizadas y no autorizadas. Separar imagen autorizada, denegada, pendiente y retirada. Las imágenes de menores requieren revisión documentada de madurez/representación; la firma de un tutor no habilita publicación automática.
 - Retirar consentimiento de imágenes sin retirar autorización de salida; mantener justificante e historial. Exportar listado CSV protegido contra fórmulas y justificante imprimible.
-- Datos persistentes entre dispositivos en D1; no depender de localStorage para expedientes. No emails automáticos. Copiar enlaces para envío individual por el organizador.
+- Datos persistentes entre dispositivos en D1; no depender de localStorage para expedientes. No emails ni mensajes automáticos. Copiar enlace común de actividad para WhatsApp o enlaces individuales para cada destinatario. Especificación del flujo común en `docs/shared-activity-link.md`.
 - Cerrar solicitudes caducadas y no sobrescribir firmas ya recibidas. Límites de carga y validación servidor.
 
 ## Límites

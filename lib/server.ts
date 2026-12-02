@@ -36,6 +36,26 @@ async function configOf(db:D1Database):Promise<Config>{const row=await db.prepar
 async function requestOf(db:D1Database,requestId:string,drawings=true):Promise<RequestRecord>{const row=await db.prepare('SELECT data FROM requests WHERE id = ?').bind(requestId).first<DataRow>();if(!row)throw new ApiError(404,'La autorización no existe o ha sido eliminada conforme a su conservación.');const r=JSON.parse(row.data) as RequestRecord;const signatures=await db.prepare(`SELECT ${drawings?'data':"json_set(data, '$.drawing', '') AS data"} FROM signatures WHERE request_id = ? ORDER BY slot`).bind(requestId).all<DataRow>();r.signatures=signatures.results.map(s=>JSON.parse(s.data));return r;}
 async function withLinks(r:RequestRecord,secret:string){return {...r,links:await Promise.all(Array.from({length:r.slots},async(_,slot)=>`#/firmar/${await makeToken(secret,r.id,slot)}`))};}
 async function publicRequest(db:D1Database,secret:string,token:unknown){const decoded=await readToken(secret,token),record=await requestOf(db,decoded.requestId);if(decoded.slot>=record.slots)throw new ApiError(404,'Enlace no válido.');return {request:record,slot:decoded.slot};}
+const UUID_V4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** Activity links carry no participant identity and use a distinct HMAC purpose. */
+async function sharedMac(secret:string,purpose:string,value:string){return b64(new Uint8Array(await crypto.subtle.sign('HMAC',await hmacKey(secret),encoder.encode(`${purpose}:${value}`))));}
+function publicActivity(a:Activity):Activity{return {id:a.id,title:a.title,start:a.start,end:a.end,place:a.place,transport:a.transport,overnight:a.overnight,description:a.description,risks:a.risks,contact:a.contact,cost:a.cost,deadline:a.deadline,regionalCheck:a.regionalCheck,createdAt:a.createdAt};}
+async function sharedLink(a:Activity,secret:string){const input=`${a.id}.${a.sharedNonce}`;return `#/actividad/${input}.${await sharedMac(secret,'activity-share-v1',input)}`;}
+async function adminActivity(a:Activity,secret:string):Promise<Activity>{return {...publicActivity(a),sharedEnabled:!!a.sharedEnabled,...(a.sharedEnabled&&a.sharedNonce?{sharedLink:await sharedLink(a,secret)}:{})};}
+async function openSharedActivity(db:D1Database,secret:string,value:unknown){
+  const token=string(value,'Enlace de actividad',220),match=/^([a-zA-Z0-9_-]{1,80})\.([0-9a-f-]{36})\.([a-zA-Z0-9_-]{43})$/i.exec(token);
+  const unavailable=()=>new ApiError(404,'Este enlace de actividad no está disponible. Contacta con la asociación.');
+  if(!match||!UUID_V4.test(match[2]))throw unavailable();
+  const [,activityId,nonce,mac]=match;
+  if(!await constantEqual(mac,await sharedMac(secret,'activity-share-v1',`${activityId}.${nonce}`)))throw unavailable();
+  const row=await db.prepare('SELECT data FROM activities WHERE id = ?').bind(activityId).first<DataRow>();
+  if(!row)throw unavailable();
+  const stored=JSON.parse(row.data) as Activity;
+  if(!stored.sharedEnabled||stored.sharedNonce!==nonce)throw unavailable();
+  if(new Date(stored.deadline).getTime()<=Date.now())throw new ApiError(410,'El plazo de firma de esta actividad ha terminado. Contacta con la asociación.');
+  const config=await configOf(db);if(!configReady(config))throw new ApiError(409,'La asociación debe completar la información del formulario antes de recibir autorizaciones.');
+  return {activity:publicActivity(stored),config,nonce};
+}
 /** An individual bearer link grants its own evidence, never internal notes or other representatives' personal evidence. */
 export function publicRequestView(r:RequestRecord,slot:number):RequestRecord{
   const p=r.participant;
@@ -58,12 +78,12 @@ try{
   if(!db)throw new ApiError(503,'La base de datos aún no está disponible. Inténtalo más tarde.');
   if(action==='info'){const config=await configOf(db);return response({ok:true,configured:configReady(config),name:config.name,email:config.email});}
   const secret=env.ADMIN_KEY;if(!secret||secret.length<32)throw new ApiError(503,'El acceso seguro aún no está configurado.');
-  if(!['requestGet','sign','revoke'].includes(action)){const header=request.headers.get('Authorization')??'',candidate=header.startsWith('Bearer ')?header.slice(7):'';if(!candidate||candidate.length>512||!await constantEqual(secret,candidate))throw new ApiError(401,'Clave de administración incorrecta.');}
+  if(!['requestGet','sign','revoke','activityGet','activityJoin'].includes(action)){const header=request.headers.get('Authorization')??'',candidate=header.startsWith('Bearer ')?header.slice(7):'';if(!candidate||candidate.length>512||!await constantEqual(secret,candidate))throw new ApiError(401,'Clave de administración incorrecta.');}
   if(action==='adminLoad'){
     const [config,people,events,records,signatureRows]=await Promise.all([configOf(db),db.prepare('SELECT data FROM participants ORDER BY created_at DESC').all<DataRow>(),db.prepare('SELECT data FROM activities ORDER BY created_at DESC').all<DataRow>(),db.prepare('SELECT data FROM requests ORDER BY created_at DESC').all<DataRow>(),db.prepare("SELECT request_id, json_set(data, '$.drawing', '') AS data FROM signatures ORDER BY slot").all<DataRow&{request_id:string}>()]);
     const signaturesByRequest=new Map<string,Signature[]>();for(const row of signatureRows.results){const list=signaturesByRequest.get(row.request_id)??[];list.push(JSON.parse(row.data));signaturesByRequest.set(row.request_id,list);}
     const requests=await Promise.all(records.results.map(async row=>{const r=JSON.parse(row.data) as RequestRecord;r.signatures=signaturesByRequest.get(r.id)??[];return withLinks(r,secret);}));
-    return response({ok:true,config,participants:people.results.map(p=>JSON.parse(p.data)),activities:events.results.map(a=>JSON.parse(a.data)),requests});
+    return response({ok:true,config,participants:people.results.map(p=>JSON.parse(p.data)),activities:await Promise.all(events.results.map(a=>adminActivity(JSON.parse(a.data),secret))),requests});
   }
   if(action==='saveConfig'){const config=validateConfig(body.config);await db.prepare('INSERT INTO settings (id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').bind('config',JSON.stringify(config)).run();return response({ok:true,config});}
   if(action==='importParticipants'){
@@ -74,11 +94,64 @@ try{
     const now=new Date().toISOString(),results=await db.batch(people.map(p=>db.prepare('INSERT OR IGNORE INTO participants (id,data,created_at) VALUES (?,?,?)').bind(p.id,JSON.stringify(p),now)));const imported=results.reduce((n,r)=>n+(r.meta.changes??0),0);return response({ok:true,imported,skipped:people.length-imported});
   }
   if(action==='createActivity'){const activity=validateActivity(body.activity);await db.prepare('INSERT INTO activities (id,data,created_at) VALUES (?,?,?)').bind(activity.id,JSON.stringify(activity),activity.createdAt).run();return response({ok:true,activity});}
+  if(action==='setActivitySharing'){
+    const activityId=id(body.activityId),enabled=bool(body.enabled,'Enlace compartido'),row=await db.prepare('SELECT data FROM activities WHERE id = ?').bind(activityId).first<DataRow>();
+    if(!row)throw new ApiError(404,'Actividad no encontrada.');
+    const activity=JSON.parse(row.data) as Activity;
+    if(enabled){
+      if(!configReady(await configOf(db)))bad('Completa y revisa la asociación antes de compartir el formulario.');
+      if(new Date(activity.deadline).getTime()<=Date.now())bad('El plazo de firma de esta actividad ya terminó.');
+      if(!activity.sharedEnabled||!activity.sharedNonce)activity.sharedNonce=crypto.randomUUID();
+    }
+    activity.sharedEnabled=enabled;delete activity.sharedLink;
+    await db.prepare('UPDATE activities SET data = ? WHERE id = ?').bind(JSON.stringify(activity),activityId).run();
+    const view=await adminActivity(activity,secret);return response({ok:true,activity:view,...(view.sharedLink?{link:view.sharedLink}:{})});
+  }
+  if(action==='activityGet'){
+    const {activity,config}=await openSharedActivity(db,secret,body.token);return response({ok:true,activity,config});
+  }
+  if(action==='activityJoin'){
+    const {activity,config,nonce}=await openSharedActivity(db,secret,body.token);
+    const submissionId=string(body.submissionId,'Intento de formulario',36);if(!UUID_V4.test(submissionId))bad('Inicia de nuevo el formulario desde el enlace de la actividad.');
+    const input=object(body.participant,'Datos del participante'),birthDate=validBirthDate(input.birthDate),minor=ageAt(birthDate,madridToday())<18;
+    const submitted=validateParticipant({id:'formulario',name:input.name,birthDate,section:input.section??'',email:minor?'':input.email??'',guardian1:minor?input.guardian1??'':'',email1:minor?input.email1??'':'',guardian2:'',email2:''});
+    const requestId=`join_${await sharedMac(secret,'activity-join-v1',`${activity.id}.${nonce}.${submissionId.toLowerCase()}`)}`;
+    const previous=await db.prepare('SELECT data FROM requests WHERE id = ?').bind(requestId).first<DataRow>();
+    const ownLink=async(record:RequestRecord)=>{
+      if(record.source!=='shared'||record.activityId!==activity.id||canonical({...record.participant,id:'formulario'})!==canonical(submitted))throw new ApiError(409,'Este intento de formulario ya se ha utilizado con otros datos. Inicia un formulario nuevo o contacta con la asociación.');
+      return response({ok:true,link:`#/firmar/${await makeToken(secret,record.id,0)}`});
+    };
+    if(previous)return await ownLink(JSON.parse(previous.data));
+    const identity=normalizeName(submitted.name),people=await db.prepare('SELECT data FROM participants').all<DataRow>();
+    const matches=people.results.map(row=>JSON.parse(row.data) as Participant).filter(p=>p.birthDate===birthDate&&normalizeName(p.name)===identity);
+    if(matches.length>1)throw new ApiError(409,'La asociación debe revisar estos datos antes de continuar. Contacta con ella para obtener tu enlace privado.');
+    const participantId=matches[0]?.id??`web_${await sharedMac(secret,'shared-person-v1',`${identity}:${birthDate}`)}`;
+    const duplicate=()=>new ApiError(409,'No se puede iniciar otra autorización para estos datos. Utiliza el enlace privado que guardaste o contacta con la asociación.');
+    const existing=await db.prepare('SELECT data FROM requests WHERE activity_id = ? AND participant_id = ?').bind(activity.id,participantId).first<DataRow>();
+    if(existing){const record=JSON.parse(existing.data) as RequestRecord;if(record.id===requestId)return await ownLink(record);throw duplicate();}
+    const total=await db.prepare('SELECT COUNT(*) AS count FROM requests').first<{count:number}>();
+    if((total?.count??0)>=MAX_REQUESTS||(!matches.length&&people.results.length>=5000))throw new ApiError(429,'La asociación debe revisar la capacidad de su archivo antes de recibir más formularios.');
+    // The snapshot contains only this person's declarations, never census contacts.
+    const participant={...submitted,id:participantId},now=new Date().toISOString();
+    const record:RequestRecord={id:requestId,activityId:activity.id,participantId,participant,activity,config,minor,slots:1,legalVersion:LEGAL_VERSION,legalText:buildLegalText(config,activity,participant,minor),createdAt:now,signatures:[],source:'shared'};
+    const writes:D1PreparedStatement[]=[];
+    if(!matches.length)writes.push(db.prepare('INSERT OR IGNORE INTO participants (id,data,created_at) SELECT ?,?,? WHERE (SELECT COUNT(*) FROM participants) < 5000 AND (SELECT COUNT(*) FROM requests) < ?').bind(participantId,JSON.stringify(participant),now,MAX_REQUESTS));
+    writes.push(db.prepare('INSERT INTO requests (id,activity_id,participant_id,data,created_at) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM participants WHERE id = ?) AND (SELECT COUNT(*) FROM requests) < ?').bind(record.id,activity.id,participantId,JSON.stringify(record),now,participantId,MAX_REQUESTS));
+    try{await db.batch(writes);}catch(error){
+      // D1 rolls back the batch on a uniqueness race: return only this attempt.
+      const retry=await db.prepare('SELECT data FROM requests WHERE id = ?').bind(requestId).first<DataRow>();if(retry)return await ownLink(JSON.parse(retry.data));
+      if(await db.prepare('SELECT id FROM requests WHERE activity_id = ? AND participant_id = ?').bind(activity.id,participantId).first())throw duplicate();
+      throw error;
+    }
+    const created=await db.prepare('SELECT data FROM requests WHERE id = ?').bind(requestId).first<DataRow>();
+    if(!created)throw new ApiError(429,'La asociación debe revisar la capacidad de su archivo antes de recibir más formularios.');
+    return await ownLink(JSON.parse(created.data));
+  }
   if(action==='issueRequests'){
     const activityId=id(body.activityId);if(!Array.isArray(body.participantIds)||!body.participantIds.length||body.participantIds.length>500)bad('Selecciona entre 1 y 500 participantes.');const ids=Array.from(new Set(body.participantIds.map(p=>id(p))));
     const config=await configOf(db);if(!configReady(config))bad('Completa y revisa los datos de la asociación y la información de privacidad antes de emitir autorizaciones.');
     if(CHANNELS.some(ch=>config.channels[ch])&&(!config.imageUntil||config.imageUntil<madridToday()))bad('El plazo del uso de imágenes ha terminado. Revisa la configuración antes de emitir nuevas autorizaciones.');
-    const event=await db.prepare('SELECT data FROM activities WHERE id = ?').bind(activityId).first<DataRow>();if(!event)throw new ApiError(404,'Actividad no encontrada.');const activity=JSON.parse(event.data) as Activity;if(new Date(activity.deadline).getTime()<=Date.now())bad('El plazo de firma de esta actividad ya terminó.');
+    const event=await db.prepare('SELECT data FROM activities WHERE id = ?').bind(activityId).first<DataRow>();if(!event)throw new ApiError(404,'Actividad no encontrada.');const activity=publicActivity(JSON.parse(event.data) as Activity);if(new Date(activity.deadline).getTime()<=Date.now())bad('El plazo de firma de esta actividad ya terminó.');
     const people=await db.batch(ids.map(personId=>db.prepare('SELECT data FROM participants WHERE id = ?').bind(personId))),existing=await db.prepare('SELECT participant_id FROM requests WHERE activity_id = ?').bind(activityId).all<{participant_id:string}>(),existingIds=new Set(existing.results.map(x=>x.participant_id)),newCount=ids.filter(x=>!existingIds.has(x)).length,total=await db.prepare('SELECT COUNT(*) AS count FROM requests').first<{count:number}>();if((total?.count??0)+newCount>MAX_REQUESTS)bad('El archivo admite 1000 autorizaciones. Exporta y elimina expedientes cuyo plazo de conservación haya terminado antes de emitir más.');
     const now=new Date().toISOString(),records:RequestRecord[]=people.map((result,i)=>{const row=result.results[0] as unknown as DataRow|undefined;if(!row)bad(`Inscrito no encontrado: ${ids[i]}.`);const participant=JSON.parse(row.data) as Participant,minor=ageAt(participant.birthDate,madridToday())<18;if(minor&&!participant.guardian1)bad(`${participant.name}: falta representante legal.`);if(!minor&&!participant.email)bad(`${participant.name}: necesita un correo propio al ser adulto al emitir la solicitud.`);return {id:crypto.randomUUID(),activityId,participantId:participant.id,participant,activity,config,minor,slots:minor&&participant.guardian2?2:1,legalVersion:LEGAL_VERSION,legalText:buildLegalText(config,activity,participant,minor),createdAt:now,signatures:[]};});
     const newRecords=records.filter(r=>!existingIds.has(r.participantId));if(newRecords.length)await db.batch(newRecords.map(r=>db.prepare('INSERT OR IGNORE INTO requests (id,activity_id,participant_id,data,created_at) VALUES (?,?,?,?,?)').bind(r.id,r.activityId,r.participantId,JSON.stringify(r),r.createdAt)));

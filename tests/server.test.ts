@@ -24,6 +24,73 @@ const adult:Participant={id:'adulto-1',name:'Persona Adulta',birthDate:'1990-02-
 const activity=()=>({title:'Salida de prueba',start:after(12),end:after(13),place:'Lugar de prueba',transport:'Transporte informado',overnight:false,description:'Programa de prueba',risks:'Riesgos y medidas de prueba',contact:'Responsable de prueba 000000000',cost:'Sin coste',deadline:after(10),regionalCheck:true});
 function sig(name:string,participation=true,images={familias:true,web:false,redes:false,impreso:false}){return {name,relationship:'Representante legal',authority:true,participation,images,accepted:true,drawing:''};}
 
+const sharedChild={name:'Menor Compartido',birthDate:'2015-03-10',section:'Manada',guardian1:'Tutor Declarado',email1:'tutor@example.org'};
+async function sharedFixture(){const result=fixture();await api(result.env,'saveConfig',{config});const created=await api(result.env,'createActivity',{activity:activity()});const enabled=await api(result.env,'setActivitySharing',{activityId:created.data.activity.id,enabled:true});assert.equal(enabled.status,200);return {...result,activityId:created.data.activity.id,token:enabled.data.link.split('/').pop()};}
+const join=(env:any,token:string,participant:any=sharedChild,submissionId=crypto.randomUUID())=>api(env,'activityJoin',{token,participant,submissionId},false);
+
+test('enlace común solo expone actividad y privacidad, con activación administrativa',async()=>{
+ const {env,sqlite}=fixture();const a=(await api(env,'createActivity',{activity:activity()})).data.activity;
+ assert.equal((await api(env,'setActivitySharing',{activityId:a.id,enabled:true},false)).status,401);
+ assert.equal((await api(env,'setActivitySharing',{activityId:a.id,enabled:true})).status,400);
+ await api(env,'saveConfig',{config});const enabled=await api(env,'setActivitySharing',{activityId:a.id,enabled:true}),token=enabled.data.link.split('/').pop();
+ const publicForm=await api(env,'activityGet',{token},false);assert.equal(publicForm.status,200);assert.equal(publicForm.data.activity.title,a.title);assert.equal(publicForm.data.config.name,config.name);
+ assert.deepEqual(Object.keys(publicForm.data).sort(),['activity','config','ok']);assert.equal(publicForm.data.activity.sharedNonce,undefined);assert.equal(publicForm.data.activity.sharedLink,undefined);
+ const data=(await api(env,'adminLoad')).data;assert.equal(data.participants.length,0);assert.equal(data.requests.length,0);assert.equal(data.activities[0].sharedLink,enabled.data.link);assert.equal(data.activities[0].sharedNonce,undefined);
+ assert.equal((await api(env,'requestGet',{token},false)).status,404);assert.equal((await api(env,'activityGet',{token:token.slice(0,-1)+(token.endsWith('A')?'B':'A')},false)).status,404);sqlite.close();
+});
+
+test('familia sin CSV inicia expediente privado de una firma y firma con facultades',async()=>{
+ const {env,sqlite,token}=await sharedFixture();const submitted=await join(env,token);assert.equal(submitted.status,200);assert.deepEqual(Object.keys(submitted.data).sort(),['link','ok']);
+ const privateToken=submitted.data.link.split('/').pop(),form=(await api(env,'requestGet',{token:privateToken},false)).data.request as RequestRecord;
+ assert.equal(form.slots,1);assert.equal(form.minor,true);assert.equal(form.participant.guardian1,sharedChild.guardian1);assert.equal(form.participant.guardian2,'');assert.equal(form.activity.sharedNonce,undefined);
+ assert.equal((await api(env,'activityGet',{token:privateToken},false)).status,404);
+ assert.equal((await api(env,'sign',{token:privateToken,signature:{...sig(sharedChild.guardian1),authority:false}},false)).status,400);
+ const signed=await api(env,'sign',{token:privateToken,signature:sig(sharedChild.guardian1)},false);assert.equal(signed.status,200);assert.equal(requestStatus(signed.data.request),'Autorizada');assert.equal(imageStatus(signed.data.request,'familias'),'Revisión de menor');
+ const admin=(await api(env,'adminLoad')).data;assert.equal(admin.participants.length,1);assert.equal(admin.requests.length,1);assert.equal(admin.requests[0].source,'shared');assert.equal(admin.requests[0].signatures.length,1);sqlite.close();
+});
+
+test('el enlace compartido admite adultos con firma propia, sin representación ajena',async()=>{
+ const {env,sqlite,token}=await sharedFixture();assert.equal((await join(env,token,{name:'Adulto Compartido',birthDate:'1990-04-10',guardian1:'Tutor',email1:'tutor@example.org'})).status,400);
+ const started=await join(env,token,{name:'Adulto Compartido',birthDate:'1990-04-10',email:'adulto@example.org',guardian1:'No conservar',email1:'no@example.org',guardian2:'No conservar tampoco',email2:'otro@example.org'});assert.equal(started.status,200);
+ const privateToken=started.data.link.split('/').pop(),form=(await api(env,'requestGet',{token:privateToken},false)).data.request;assert.equal(form.minor,false);assert.equal(form.slots,1);assert.equal(form.participant.guardian1,'');assert.equal(form.participant.email1,'');
+ assert.equal((await api(env,'sign',{token:privateToken,signature:{...sig('Adulto Compartido'),relationship:'Interesado',authority:false}},false)).status,200);sqlite.close();
+});
+
+test('reintentos propios son idempotentes y no recuperan enlaces por nombre o correo',async()=>{
+ const {env,sqlite,token}=await sharedFixture(),submissionId=crypto.randomUUID();const first=await join(env,token,sharedChild,submissionId),retry=await join(env,token,sharedChild,submissionId);assert.equal(first.status,200);assert.equal(retry.status,200);assert.equal(retry.data.link,first.data.link);
+ const changed=await join(env,token,{...sharedChild,guardian1:'Otra Persona'},submissionId);assert.equal(changed.status,409);assert.equal(changed.data.link,undefined);
+ const otherAttempt=await join(env,token,{...sharedChild,guardian1:'Otra Persona',email1:'otra@example.org'});assert.equal(otherAttempt.status,409);assert.deepEqual(Object.keys(otherAttempt.data).sort(),['error','ok']);assert.ok(!JSON.stringify(otherAttempt.data).includes('tutor@example.org'));
+ const admin=(await api(env,'adminLoad')).data;assert.equal(admin.participants.length,1);assert.equal(admin.requests.length,1);sqlite.close();
+});
+
+test('coincidencia única de censo vincula expediente pero no divulga ni cambia contactos previos',async()=>{
+ const {env,sqlite,token}=await sharedFixture();await api(env,'importParticipants',{participants:[child]});const declared={...sharedChild,name:'MENOR EJEMPLO',birthDate:child.birthDate};const started=await join(env,token,declared);assert.equal(started.status,200);
+ const publicForm=(await api(env,'requestGet',{token:started.data.link.split('/').pop()},false)).data.request;assert.equal(publicForm.participantId,child.id);assert.equal(publicForm.participant.guardian1,declared.guardian1);assert.equal(publicForm.participant.guardian2,'');assert.ok(!JSON.stringify(publicForm).includes(child.email1));assert.ok(!JSON.stringify(publicForm).includes(child.email2));
+ const admin=(await api(env,'adminLoad')).data;assert.equal(admin.participants.length,1);assert.deepEqual(admin.participants[0],child);assert.equal(admin.requests[0].slots,1);sqlite.close();
+});
+
+test('coincidencias de censo ambiguas y solicitudes individuales previas requieren revisión sin filtrar',async()=>{
+ const {env,sqlite,token,activityId}=await sharedFixture();await api(env,'importParticipants',{participants:[child,{...child,id:'duplicado'}]});const ambiguous=await join(env,token,{...sharedChild,name:child.name,birthDate:child.birthDate});assert.equal(ambiguous.status,409);assert.equal((await api(env,'adminLoad')).data.requests.length,0);
+ await api(env,'deleteParticipant',{id:'duplicado'});await api(env,'issueRequests',{activityId,participantIds:[child.id]});const duplicate=await join(env,token,{...sharedChild,name:child.name,birthDate:child.birthDate});assert.equal(duplicate.status,409);assert.equal(duplicate.data.link,undefined);assert.ok(!JSON.stringify(duplicate.data).includes(child.guardian1));sqlite.close();
+});
+
+test('desactivar impide nuevos registros y reactivar rota el enlace sin invalidar justificantes privados',async()=>{
+ const {env,sqlite,token,activityId}=await sharedFixture();const started=await join(env,token),privateToken=started.data.link.split('/').pop();const closed=await api(env,'setActivitySharing',{activityId,enabled:false});assert.equal(closed.status,200);assert.equal(closed.data.activity.sharedLink,undefined);
+ assert.equal((await api(env,'activityGet',{token},false)).status,404);assert.equal((await join(env,token)).status,404);assert.equal((await api(env,'requestGet',{token:privateToken},false)).status,200);
+ const reopened=await api(env,'setActivitySharing',{activityId,enabled:true}),newToken=reopened.data.link.split('/').pop();assert.notEqual(newToken,token);assert.equal((await api(env,'activityGet',{token},false)).status,404);assert.equal((await api(env,'activityGet',{token:newToken},false)).status,200);sqlite.close();
+});
+
+test('plazo, configuración y datos inválidos bloquean registro sin crear personas',async()=>{
+ const {env,sqlite,token,activityId}=await sharedFixture();assert.equal((await join(env,token,{...sharedChild,birthDate:'2014-02-31'})).status,400);assert.equal((await join(env,token,{...sharedChild,guardian1:''})).status,400);assert.equal((await api(env,'activityJoin',{token,submissionId:'guess',participant:sharedChild},false)).status,400);assert.equal((await api(env,'adminLoad')).data.participants.length,0);
+ await api(env,'saveConfig',{config:{...config,reviewed:false}});assert.equal((await join(env,token)).status,409);await api(env,'saveConfig',{config});
+ sqlite.prepare("UPDATE activities SET data=json_set(data,'$.deadline',?) WHERE id=?").run(after(-1),activityId);assert.equal((await api(env,'activityGet',{token},false)).status,410);assert.equal((await join(env,token)).status,410);assert.equal((await api(env,'adminLoad')).data.requests.length,0);sqlite.close();
+});
+
+test('envíos concurrentes del mismo intento o persona no duplican censo ni expedientes',async()=>{
+ const {env,sqlite,token}=await sharedFixture(),submissionId=crypto.randomUUID();const same=await Promise.all([join(env,token,sharedChild,submissionId),join(env,token,sharedChild,submissionId)]);assert.deepEqual(same.map(x=>x.status),[200,200]);assert.equal(same[0].data.link,same[1].data.link);
+ const sibling={...sharedChild,name:'Otra Persona Menor'};const different=await Promise.all([join(env,token,sibling),join(env,token,sibling)]);assert.deepEqual(different.map(x=>x.status).sort(),[200,409]);const admin=(await api(env,'adminLoad')).data;assert.equal(admin.participants.length,2);assert.equal(admin.requests.length,2);sqlite.close();
+});
+
 test('fechas válidas y conversión explícita Europe/Madrid',()=>{assert.equal(madridIso('2027-01-10T10:00','Inicio'),'2027-01-10T09:00:00.000Z');assert.equal(madridIso('2027-07-10T10:00','Inicio'),'2027-07-10T08:00:00.000Z');assert.throws(()=>madridIso('2027-03-28T02:30','Inicio'));assert.throws(()=>validBirthDate('2025-02-30'));});
 
 test('contrato CSV: ID con puntos, máximo 60 y parejas representante/correo',()=>{assert.equal(validateParticipant({...adult,id:'scout.001'}).id,'scout.001');assert.throws(()=>validateParticipant({...adult,id:'a'.repeat(61)}));assert.throws(()=>validateParticipant({...adult,guardian1:'Representante Uno'}));assert.throws(()=>validateParticipant({...adult,email1:'uno@example.org'}));});
