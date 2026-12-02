@@ -2,6 +2,9 @@
 
 ## Actualización — 2 diciembre 2026
 
+- Segunda comprobación visual, tras mejorar el acceso al enlace y la confirmación: en una D1 local aislada, el panel muestra «Copiar enlace de autorizaciones» con cero inscritos y permite generar el enlace sin CSV. También está visible en Autorizaciones; se comprobó el contenido del portapapeles al activar y copiar con un solo clic.
+- Navegador: recorrido completo de una persona adulta y un menor ficticios, desde el enlace común hasta la firma. Se observan las tres decisiones independientes de imágenes, las referencias legales diferenciadas y «Paso 2 de 2» con foco inicial. Al firmar aparece y recibe el foco «Hemos recibido tu autorización», con actividad, participante y sí/no exactos para cada canal. En el menor figura el uso pendiente de revisión de la asociación.
+- Confirmación observada en escritorio y comprobada a 390 px de ancho sin desbordamiento horizontal. La base publicada no se utilizó para firmas de prueba. Las solicitudes anteriores conservan su información original.
 - 21 pruebas de CSV y dominio pasan: formatos flexibles, meses españoles, años abreviados con pivote explícito, seriales Excel, horas, fechas imposibles/futuras, calendario de Madrid y recorrido de plantilla exportada/importada.
 - 17 pruebas del servidor pasan: las 8 anteriores y 9 del enlace común, incluidos ausencia de censo público, configuración/plazo/activación, una firma por menor, adultos, censo opcional, reintentos, concurrencia, coincidencias ambiguas y conservación de enlaces privados tras cerrar el común.
 - TypeScript sin errores tras integrar formulario público y controles administrativos.

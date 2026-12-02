@@ -8,7 +8,7 @@ Se conservan los enlaces individuales y la importación CSV opcional. No hay env
 
 ## Criterios de aceptación
 
-1. Desde Actividades, el administrador activa, copia y desactiva un enlace común. Desactivar impide nuevas altas por ese enlace; no elimina autorizaciones ni justificantes existentes. El plazo de la actividad se comprueba en servidor.
+1. Desde Resumen, Actividades y Autorizaciones, el administrador dispone de «Copiar enlace de autorizaciones», aunque el censo esté vacío. El botón activa el enlace si hace falta y copia la URL; el campo con la URL queda visible como alternativa si el navegador bloquea el portapapeles. La actividad recién creada se destaca y las más recientes aparecen primero. Desactivar impide nuevas altas por ese enlace; no elimina autorizaciones ni justificantes existentes. El plazo de la actividad se comprueba en servidor.
 2. Sin cuenta de ChatGPT ni clave administrativa, una familia ve solo la actividad y la información de la asociación. No puede consultar ni buscar inscritos, contactos o firmas ajenas.
 3. El formulario recoge nombre, nacimiento y sección del participante. Para menores exige nombre y correo del tutor; para adultos exige su propio correo. No solicita salud ni copias de DNI.
 4. Tras introducir los datos, se abre la autorización privada existente con una firma. Participación e imágenes mantienen elecciones separadas sin preseleccionar y declaración de facultades. Se conservan las comprobaciones y la revisión específica de imágenes de menores.
@@ -17,6 +17,8 @@ Se conservan los enlaces individuales y la importación CSV opcional. No hay env
 7. El CSV es opcional: si hay una única coincidencia exacta de nombre normalizado y nacimiento, se vincula internamente al inscrito sin mostrar ni sobrescribir sus contactos. Una solicitud preexistente de otro intento no se devuelve públicamente; se indica utilizar el enlace privado o contactar con la asociación. Sin coincidencia se crea un inscrito con los datos declarados. Las coincidencias no acreditan identidad.
 8. La importación CSV y el formulario admiten fechas españolas sin ceros, separadores habituales, meses españoles y fechas Excel compatibles; normalizan a un día ISO. Siguen rechazando fechas imposibles, incompletas o futuras. El cálculo de edad utiliza Europe/Madrid.
 9. Los datos y firmas actuales, la clave administrativa y el público del sitio permanecen. La base de datos publicada no se usa para pruebas ficticias.
+10. El segundo paso indica claramente que todavía falta firmar. Tras guardado efectivo, el navegador lleva el foco a una confirmación con actividad, participante y decisión de participación, junto con el sí/no recibido para cada canal de imágenes. La confirmación no depende de una consulta adicional. Una negativa no se presenta como autorización y los permisos de menores no se presentan como habilitación automática de uso. El justificante puede abrirse o guardarse desde la confirmación.
+11. La sección de fotografías y vídeos distingue menores y adultos y muestra referencias legales próximas a las elecciones, además del documento completo. Los canales se identifican con sus destinos reales; las solicitudes anteriores conservan los canales informados originalmente.
 
 ## Plan técnico
 
